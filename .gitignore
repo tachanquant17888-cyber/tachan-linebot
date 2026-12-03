@@ -4,3 +4,5 @@ __pycache__/
 users.json
 .venv/
 venv/
+month_rev/picks/
+month_rev/logs/

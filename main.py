@@ -860,6 +860,44 @@ def scheduled_discord_q3_rank_today():
     _run_q3_push("today", today_only=True)
 
 
+# ── 月營收連續2月創高 + 站上半年線 ─────────────
+# GitHub Actions 07:00 跑 month_rev/rev_ath_daily.py --store（finlab 篩選、比對前幾天名單），
+# 訊息存 rev_ath:daily:YYYYMMDD；Render 08:00 起讀出推播，08:30/09:00/09:30 重試（Actions 延遲或 Render 重啟）
+REV_ATH_DAILY_KEY_PREFIX = "rev_ath:daily:"
+REV_ATH_PUSHED_KEY_PREFIX = "rev_ath:pushed:"
+REV_ATH_PUSH_TIMES = [(8, 0), (8, 30), (9, 0), (9, 30)]
+
+
+def scheduled_discord_rev_ath():
+    if redis_client is None:
+        print("[營收創高] Redis 未連線，略過")
+        return
+    now = datetime.now(TZ)
+    today = now.strftime('%Y%m%d')
+    pushed_key = f"{REV_ATH_PUSHED_KEY_PREFIX}{today}"
+    try:
+        if redis_client.get(pushed_key):
+            print("[營收創高] 今日已推播，略過")
+            return
+        raw = redis_client.get(f"{REV_ATH_DAILY_KEY_PREFIX}{today}")
+    except Exception as e:
+        print(f"[營收創高] 讀取 Redis 失敗: {e}")
+        return
+
+    is_last_try = (now.hour, now.minute) >= REV_ATH_PUSH_TIMES[-1]
+    if not raw:
+        print("[營收創高] GitHub Actions 尚未存入今日名單")
+        if is_last_try:
+            discord_push("⚠️ 今日月營收創高名單未產生（GitHub Actions 未完成），請檢查 Rev ATH Daily workflow",
+                         env_key="DISCORD_WEBHOOK_URL_REV")
+            redis_client.set(pushed_key, "missing", ex=2 * 24 * 60 * 60)
+        return
+
+    message = json.loads(raw)["message"]
+    if discord_push(message, env_key="DISCORD_WEBHOOK_URL_REV"):
+        redis_client.set(pushed_key, "1", ex=2 * 24 * 60 * 60)
+
+
 def _schedule_q3_catchup(scheduler):
     """Render 在推播途中重啟（記憶體不足/平台重啟）時，啟動後若仍在補跑時段且今日未推播，30 秒後補跑；
     MOPS 已抓的明細存在 Redis，補跑只需抓剩下的"""
@@ -919,6 +957,14 @@ async def lifespan(_app: FastAPI):
         id='discord_q3_rank_today'
     )
     print(f"✅ 已排程每日 16:30 推播當日 Q3 財報雙成長排行到 Discord（至 {Q3_RANK_END_DATE[:10]}）")
+    for i, (h, m) in enumerate(REV_ATH_PUSH_TIMES):
+        scheduler.add_job(
+            scheduled_discord_rev_ath, 'cron',
+            day_of_week='mon-fri', hour=h, minute=m,
+            misfire_grace_time=600, coalesce=True,
+            id=f'discord_rev_ath_{i}'
+        )
+    print("✅ 已排程每日 08:00 推播月營收連續2月創高名單到 Discord（未就緒時 09:30 前每 30 分重試）")
     _schedule_q3_catchup(scheduler)
     scheduler.start()
     print("✅ Scheduler 已啟動")
