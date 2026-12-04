@@ -28,6 +28,7 @@ load_dotenv(BASE.parent / ".env")
 
 DAILY_KEY_PREFIX = "rev_ath:daily:"     # 當日訊息 + CSV（Render 08:00 讀取推播）
 SEEN_KEY_PREFIX = "rev_ath:seen:"       # 同一期營收已出現過的股票 {代號: {"name", "first"}}
+PUSHED_KEY_PREFIX = "rev_ath:pushed:"   # Render 推播成功後寫入（main.py）
 DAILY_TTL = 14 * 24 * 60 * 60
 SEEN_TTL = 70 * 24 * 60 * 60
 
@@ -189,6 +190,10 @@ def main():
     print(msg)
     print(f"\n已存 {csv_path}")
 
+    if store and redis.get(PUSHED_KEY_PREFIX + today):
+        # 今天 Render 已推播過：不再覆寫訊息/比對紀錄，避免把沒推出去的新股票記成「已推播」
+        print(f"今日已推播（{PUSHED_KEY_PREFIX}{today}），不更新 Redis")
+        store = False
     if store:
         redis.set(DAILY_KEY_PREFIX + today,
                   json.dumps({"message": msg, "csv": df.to_csv(index=False), "period": period}, ensure_ascii=False),

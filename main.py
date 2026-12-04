@@ -866,6 +866,33 @@ def scheduled_discord_q3_rank_today():
 REV_ATH_DAILY_KEY_PREFIX = "rev_ath:daily:"
 REV_ATH_PUSHED_KEY_PREFIX = "rev_ath:pushed:"
 REV_ATH_PUSH_TIMES = [(8, 0), (8, 30), (9, 0), (9, 30)]
+REV_ATH_TRIGGER_TIMES = [(7, 0), (7, 30)]   # GitHub 內建 schedule 常延遲數小時，改由 Render 主動觸發 workflow
+
+
+def trigger_rev_ath_workflow():
+    """呼叫 GitHub API 觸發 Rev ATH Daily workflow（workflow_dispatch），今日名單已存在就不再觸發"""
+    token = os.getenv("GH_DISPATCH_TOKEN")
+    if not token:
+        print("⚠️ 未設定 GH_DISPATCH_TOKEN，無法觸發 Rev ATH workflow")
+        return
+    today = datetime.now(TZ).strftime('%Y%m%d')
+    try:
+        if redis_client is not None and redis_client.get(f"{REV_ATH_DAILY_KEY_PREFIX}{today}"):
+            print("[營收創高] 今日名單已存在，不再觸發 workflow")
+            return
+    except Exception as e:
+        print(f"[營收創高] 讀取 Redis 失敗（仍觸發 workflow）: {e}")
+    repo = os.getenv("GH_REPO", "tachanquant17888-cyber/tachan-linebot")
+    try:
+        r = requests.post(
+            f"https://api.github.com/repos/{repo}/actions/workflows/rev_ath.yml/dispatches",
+            headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
+            json={"ref": "main"}, timeout=15,
+        )
+        r.raise_for_status()
+        print("[營收創高] 已觸發 GitHub Actions Rev ATH Daily")
+    except Exception as e:
+        print(f"[營收創高] 觸發 workflow 失敗: {e}")
 
 
 def scheduled_discord_rev_ath():
@@ -957,6 +984,13 @@ async def lifespan(_app: FastAPI):
         id='discord_q3_rank_today'
     )
     print(f"✅ 已排程每日 16:30 推播當日 Q3 財報雙成長排行到 Discord（至 {Q3_RANK_END_DATE[:10]}）")
+    for i, (h, m) in enumerate(REV_ATH_TRIGGER_TIMES):
+        scheduler.add_job(
+            trigger_rev_ath_workflow, 'cron',
+            day_of_week='mon-fri', hour=h, minute=m,
+            misfire_grace_time=600, coalesce=True,
+            id=f'trigger_rev_ath_{i}'
+        )
     for i, (h, m) in enumerate(REV_ATH_PUSH_TIMES):
         scheduler.add_job(
             scheduled_discord_rev_ath, 'cron',

@@ -1,9 +1,9 @@
 name: Rev ATH Daily
 
 on:
-  schedule:
-    - cron: '0 23 * * 0-4'  # UTC 23:00 = 台灣 07:00，週一到週五；Render 08:00 讀 Redis 推播
-  workflow_dispatch:          # 手動觸發，方便測試
+  # 不用 GitHub 內建 schedule（實測常延遲數小時）：由 Render 07:00/07:30 透過 API 觸發，
+  # Render 08:00 讀 Redis 推播；也可在 Actions 頁面手動 Run workflow
+  workflow_dispatch:
 
 jobs:
   screen:
